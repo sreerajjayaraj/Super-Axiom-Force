@@ -99,7 +99,8 @@ inline bool ProveInitializers(const native::Image& image, const Owners& owners, 
                               const std::array<size_t, 3>& variables, const std::array<size_t, 3>& writers) {
     // The nearest audited GlobalVariableFloat objects are 0x50 bytes apart.
     constexpr size_t maxObjectSpan = 0x50;
-    constexpr size_t beforeStore = 47, storeWidth = 8;
+    constexpr size_t directSpan = 47, storeWidth = 8;
+    constexpr uint8_t subtractKey[] = {0x44, 0x2B, 0x05}; // sub r8d, dword ptr [rip+disp32]
     constexpr uint8_t load[] = {0xC5, 0xFA, 0x10, 0x05};
     constexpr uint8_t store[] = {0xC5, 0xFA, 0x11, 0x05};
     constexpr uint8_t constructorArg[] = {0x88, 0x5C, 0x24, 0x20};
@@ -115,13 +116,21 @@ inline bool ProveInitializers(const native::Image& image, const Owners& owners, 
     if (scalarOffset < sizeof(uintptr_t) || scalarOffset > maxObjectSpan - sizeof(float) ||
         scalarOffset % alignof(float)) return false;
 
+    size_t commonCtor = 0, commonVtable = 0;
     for (size_t i = 0; i < variables.size(); ++i) {
         const auto variable = variables[i];
         const auto writer = writers[i];
         if (variable % alignof(uintptr_t) || globals[i] < variable ||
             globals[i] - variable != scalarOffset ||
-            !image.Data(variable, scalarOffset + sizeof(float)) || writer < beforeStore) return false;
+            !image.Data(variable, scalarOffset + sizeof(float)) || writer < directSpan ||
+            !image.Code(writer - directSpan, directSpan + storeWidth)) return false;
 
+        // Only the limit writer has a second audited form. The seven-byte
+        // subtraction ends immediately before the common object LEA.
+        const auto* bytes = image.bytes + writer;
+        const bool splitKey = i == 1 && !std::memcmp(bytes - 42, subtractKey, sizeof(subtractKey));
+        const size_t beforeStore = directSpan + (splitKey ? 7 : 0);
+        if (writer < beforeStore) return false;
         const auto start = writer - beforeStore;
         const auto* owner = owners.Find(start, beforeStore + storeWidth);
         if (!owner || !image.Readable(owner->unwind, sizeof(constructorUnwind)) ||
@@ -130,13 +139,26 @@ inline bool ProveInitializers(const native::Image& image, const Owners& owners, 
             std::memcmp(image.bytes + owner->unwind, constructorUnwind, sizeof(constructorUnwind))) return false;
 
         const auto* context = image.bytes + start;
-        const auto* bytes = image.bytes + writer;
         uint32_t key = 0;
         std::memcpy(&key, context + 8, sizeof(key));
+        if (splitKey) {
+            // The unaligned 4090 operand lives in executable image space.
+            // Pin both inputs, prove the resulting key and recheck the operand on retry.
+            const auto operand = DecodeRelative(writer - 39, bytes - 39);
+            uint32_t subtrahend = 0;
+            if (key != 0xC4107203U || context[4] != 0x31 ||
+                !image.Code(operand, sizeof(subtrahend)) || !image.Readable(operand, sizeof(subtrahend)))
+                return false;
+            std::memcpy(&subtrahend, image.bytes + operand, sizeof(subtrahend));
+            key -= subtrahend;
+            saf_adaptive::AddWitness(plan, operand, image.bytes + operand, sizeof(subtrahend), kRangeBit);
+        }
         if (std::memcmp(context, constructorArg, sizeof(constructorArg)) ||
+            (context[4] != 0x33 && context[4] != 0x31) || context[5] != 0xD2 ||
             context[6] != 0x41 || context[7] != 0xB8 || key != keys[i] ||
             std::memcmp(bytes - 35, objectLea, sizeof(objectLea)) ||
             DecodeRelative(writer - 32, bytes - 32) != variable ||
+            bytes[-28] != 0xE8 || bytes[-23] != 0x90 ||
             std::memcmp(bytes - 22, vptrLea, sizeof(vptrLea)) ||
             std::memcmp(bytes - 15, vptrStore, sizeof(vptrStore)) ||
             DecodeRelative(writer - 12, bytes - 12) != variable ||
@@ -146,6 +168,15 @@ inline bool ProveInitializers(const native::Image& image, const Owners& owners, 
 
         const auto seed = DecodeRelative(writer - 4, bytes - 4);
         const auto vtable = DecodeRelative(writer - 19, bytes - 19);
+        const auto ctor = DecodeRelative(writer - 27, bytes - 27);
+        if (i == 0) {
+            const auto* callee = owners.Find(ctor, 1);
+            if (!callee || callee->begin != ctor) return false;
+            commonCtor = ctor;
+            commonVtable = vtable;
+        } else if (ctor != commonCtor || vtable != commonVtable) {
+            return false;
+        }
         if (!image.Readable(seed, sizeof(uint32_t)) || image.Code(seed, sizeof(uint32_t)) ||
             image.Data(seed, sizeof(uint32_t)) || !image.Readable(vtable, sizeof(uintptr_t)) ||
             image.Code(vtable, sizeof(uintptr_t)) || image.Data(vtable, sizeof(uintptr_t))) return false;

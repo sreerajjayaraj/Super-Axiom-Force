@@ -171,6 +171,20 @@ inline constexpr auto k4014OwnerWitnesses = [] {
     return owners;
 }();
 
+// 4090 still publishes the capacity check and previous-buffer release.
+// Require their exact positions within the new grow owner as well.
+inline constexpr RelativeRole k4090GrowRoles[]{
+    {Role::HitArrayGrow, 0},
+    {Role::RayGrowInlineCompare, 0x29},
+    {Role::RayGrowFreePrevious, 0x110},
+};
+inline constexpr auto k4090OwnerWitnesses = [] {
+    auto owners = k4014OwnerWitnesses;
+    owners.back().length=0x15A;
+    owners.back().roles=k4090GrowRoles;
+    return owners;
+}();
+
 inline constexpr uint8_t CurrentModeFlagInitBytes[]={
     0x4C,0x8B,0xE1,0xC6,0x45,0x67,0x00,
 };

@@ -1,21 +1,26 @@
-# Super Axiom Force CDAL r48
+# Super Axiom Force CDAL r49
 
-**The core and targeting checks fail on Steam 1.0.0.4090.** The Release build reproduces the r48 preview for Steam 2.07.01 (1.0.0.4014). Use the mapped results below when evaluating the updated game.
+**2.07.03-r49-cdal-preview** passed offline checks against Steam 2.07.03 (1.0.0.4090) with CDAL 0.10.0. Live startup and gameplay remain unverified.
 
 | Check | Result on 1.0.0.4090 |
 | --- | --- |
-| Published CDAL requirements | 119 of 119 distinct IDs available across seven features |
+| Published CDAL requirements | 119 of 119 distinct IDs available across seven features on both catalogs |
 | Offline CTest suite | Patch writer and public core contract tests passed |
 | Mapped hooks | All 22 registered together. Removal preserved the original instruction spans. |
-| Core initialization | Refused during the range, limit and pull constructor check. The limit initializer no longer matches the expected argument layout before the store. |
-| Targeting | The independent identity test refused role 113, `HitArrayGrow`, and returned a zero filter. |
-| Straight Pull, targeting and tether gameplay | Unverified. The integrated test stopped before enabling these paths. |
+| Core initialization | The three scalar constructors, 14 native owner profiles and 361 retry witnesses passed. |
+| Targeting | One complete profile matched, including the shared grow relay, capacity and release paths, 11 member offsets and both query-filter stores (0x71). |
+| Straight Pull | In synthetic callback contexts only the ordinary pull suppressed rotation. The obstacle correction and unrelated caller retained their angular inputs. |
+| Integration | The mapped core, targeting, obstacle and tether groups activated. Disable restored all 12 patch spans byte for byte. |
 
-The hook test checks whether CDAL can place and remove callbacks. The [core plan](source/src/SuperAxiomForce/CorePlan.h) and [targeting roles](source/targeting/src/TargetingRoles.h) also check how the game uses those sites. Both need new evidence before enabling the affected features. After those checks pass, add independent 4090 expectations to the integrated test. The historical assertions cover 3850, 3999 and 4014.
+The [core plan](source/src/SuperAxiomForce/CorePlan.h) checks the limit key computed by the new subtraction instruction and retains the direct-key layout. The range profile verifies both jump destinations. The [targeting checks](source/targeting/src/TargetingRoles.h) require the range and resize calls to share the relay to the published grow function on the new layout. Runtime selection uses the native contracts. Only the integrated test uses stock PE fingerprints to select independent expectations.
 
 ## Source history
 
-The r48 preview verifies the range relay and its destination. This publication adds portable SDK selection, CTest registration, a public ID check and independent targeting diagnostics when the core refuses. See [the feature list](features.json) and [the test sources](verification/).
+[The r48 preview](https://github.com/sreerajjayaraj/Super-Axiom-Force/blob/cbae95b8db4a21183995203affe1691feb4a9efe/cdal/README.md) for 1.0.0.4014 refused the changed limit initializer and grow owner on 1.0.0.4090. The r49 tests retain expectations for 3850, 3999 and 4014. The archived 3850 image also passed the mapped and refusal tests. See [the feature list](features.json) and [the test sources](verification/).
+
+The 119 public requirements are unchanged. Updated data can relocate those symbols. The mod still checks constructor instructions, owner profiles and the targeting call graph. Changed behavior may require new code. The 3999 and 4014 profiles were retained without a fresh run on those game images.
+
+For a live check, acquire and release a target, pull normally with Straight Pull enabled, test a blocked pull and check tether and range behavior. Use only one edition at a time. Existing settings remain applicable.
 
 Original Super Axiom Force by Bambozu. CDAL preview maintained by sreerajjay.
 
@@ -26,26 +31,34 @@ This folder contains source and tests. The original standalone trees remain sepa
 Run these commands in PowerShell from this `cdal` directory. Set `CDAL_SDK` to the extracted SDK, `GAME_BIN` to the game's bin64 folder, and `CATALOG` to the full path of the matching official .cdal file. Use a new build directory. Keep catalog snapshots separate when comparing releases.
 
 ```powershell
-cmake -S source -B build -G "Visual Studio 18 2026" -A x64 -DSAF_CDAL_VERIFY=ON
+cmake -S source -B build -G "Visual Studio 18 2026" -A x64 "-DCDAL_SDK_DIR=$env:CDAL_SDK" -DSAF_CDAL_VERIFY=ON
 cmake --build build --config Release --parallel 5
 Get-FileHash .\build\Release\SuperAxiomForce-cdal.asi
 Copy-Item -LiteralPath "$env:GAME_BIN\cdal.dll" -Destination .\build\Release
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-The reproduced `SuperAxiomForce-cdal.asi` has SHA-256 `b6f57d689f0751ac0a5f0141825eb70b5f9bdc6d1607df37f2a3bf5331717b3f`. The test executables use the installed official runtime copied into the build directory. For the optional ID check, use Python with `pefile` and the SDK's `cdal_tools`. Run only against a trusted local game executable.
+The reproduced `SuperAxiomForce-cdal.asi` has SHA-256 `1bf777acc69ae3eba0b6d8678c8a8f749fc1aa2c9af3edfd4ed23de06f89c1f7`. The test executables use the installed official runtime copied into the build directory. For the optional ID check, use Python with `pefile` and the SDK's `cdal_tools`. Run only against a trusted local game executable.
 
 ```powershell
 $env:PYTHONPATH = "$env:CDAL_SDK\python"
-$image = Join-Path $env:GAME_BIN 'CrimsonDesert.exe'
+$image = (Copy-Item -LiteralPath "$env:GAME_BIN\CrimsonDesert.exe" -Destination .\build -PassThru).FullName
 $data = (New-Item -ItemType Directory -Path .\build\CDAL).FullName
 $db = (Copy-Item -LiteralPath $env:CATALOG -Destination $data -PassThru).FullName
 python -B .\verification\check_ids.py $image $db .\features.json
 .\build\Release\saf-cdal-mapped-image.exe $image $data
-.\build\Release\saf-cdal-integrated.exe $image $data
+Push-Location .\build
+try {
+    .\Release\saf-cdal-integrated.exe $image $data
+    if ($LASTEXITCODE) { throw "Integration failed" }
+    .\Release\saf-cdal-integrated.exe $image $data --native-refusal
+    if ($LASTEXITCODE) { throw "Native refusal checks failed" }
+} finally {
+    Pop-Location
+}
 ```
 
-The integrated test returns a failure when either native group refuses. It creates temporary configuration files under the working directory. Run it from a development checkout.
+The integrated test returns a failure when either native group refuses. It creates temporary configuration files under the working directory. Run it from a private build directory. The refusal run changes only the test process’s private mapping and checks for recovery after restoration.
 
 ## Verification inputs on 23 December 2026
 

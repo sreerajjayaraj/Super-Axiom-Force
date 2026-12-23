@@ -16,10 +16,12 @@ bool RefusesChangedByte(const uint8_t* location, DWORD protection, Check check) 
                              originalProtection == PAGE_WRITECOPY ? PAGE_READONLY : originalProtection;
     DWORD ignored = 0;
     if (!VirtualProtect(byte, 1, inspection, &ignored)) return false;
-    const bool refused = check();
+    const bool executable = protection == PAGE_EXECUTE_WRITECOPY;
+    const bool refused = (!executable || FlushInstructionCache(GetCurrentProcess(), byte, 1)) && check();
     if (!VirtualProtect(byte, 1, protection, &ignored)) return false;
     observed = original;
-    return VirtualProtect(byte, 1, inspection, &ignored) && observed == original && refused;
+    return VirtualProtect(byte, 1, inspection, &ignored) &&
+           (!executable || FlushInstructionCache(GetCurrentProcess(), byte, 1)) && observed == original && refused;
 }
 
 // Only the mapped fixture writes these synthetic RIP displacements.
@@ -28,7 +30,33 @@ bool WriteMappedDisplacement(uint8_t* field, int32_t displacement) {
     if (!VirtualProtect(field, sizeof(displacement), PAGE_EXECUTE_WRITECOPY, &protection)) return false;
     std::memcpy(field, &displacement, sizeof(displacement));
     DWORD ignored = 0;
-    return VirtualProtect(field, sizeof(displacement), protection, &ignored) != FALSE;
+    return VirtualProtect(field, sizeof(displacement), protection, &ignored) &&
+           FlushInstructionCache(GetCurrentProcess(), field, sizeof(displacement));
+}
+
+// Both audited layouts end at the public VMOVSS store. The split limit
+// argument contributes seven extra bytes before the common object LEA.
+size_t ConstructorWriter(const saf_adaptive::Witness& witness) {
+    constexpr uint8_t store[]{0xC5, 0xFA, 0x11, 0x05};
+    const auto size = witness.bytes.size();
+    if ((size != 55 && size != 62) || std::memcmp(witness.bytes.data() + size - 8, store, sizeof(store)))
+        return 0;
+    return witness.rva + size - 8;
+}
+
+bool CheckAngularPolicy(size_t returnRva, bool suppress) {
+    // Eight saved registers and 0x188 local bytes in the audited native frame.
+    std::array<uintptr_t, 0x1D0 / sizeof(uintptr_t)> frame{};
+    frame.back() = g_gameBase + returnRva;
+    saf_hooks::Context context{};
+    context.rsp = reinterpret_cast<uintptr_t>(frame.data());
+    for (auto* reg : {&context.xmm1, &context.xmm2, &context.xmm3})
+        std::fill(std::begin(reg->u32), std::end(reg->u32), 0x3F800000U);
+    auto expected = context;
+    if (suppress) expected.xmm1.u32[0] = expected.xmm2.u32[0] = expected.xmm3.u32[0] = 0;
+    if (!g_coreSites[0].callback) return false;
+    g_coreSites[0].callback(context);
+    return !std::memcmp(&context, &expected, sizeof(context));
 }
 
 bool CheckScalarDisplacement(const saf_core::Plan& stock, int32_t delta, bool pullOnly,
@@ -45,11 +73,11 @@ bool CheckScalarDisplacement(const saf_core::Plan& stock, int32_t delta, bool pu
         for (const auto& operand : binding.scopedRange) add(operand.offset);
     }
     add(binding.scopedPull.offset);
-    const std::array<uint8_t, 4> store{0xC5, 0xFA, 0x11, 0x05};
     size_t writers = 0;
     for (const auto& witness : stock.witnesses) {
-        if (witness.bytes.size() != 55 || std::memcmp(witness.bytes.data() + 47, store.data(), store.size())) continue;
-        const auto field = witness.rva + 51;
+        const auto writer = ConstructorWriter(witness);
+        if (!writer) continue;
+        const auto field = writer + 4;
         const auto target = saf_adaptive::DecodeRelative(field, g_image.bytes + field);
         if (target == binding.pull.target ||
             (!pullOnly && (target == binding.range.target || target == binding.limit.target))) {
@@ -195,11 +223,12 @@ int wmain(int argc, wchar_t** argv) {
     const auto build = cdal::build();
     // Use the stock PE fingerprints for fixture expectations. The database
     // label is deliberately swapped in an additional exact-match run.
+    const bool stock4090 = nt.FileHeader.TimeDateStamp == 0x6B2386B5 && g_gameSize == 0x13C1F000;
     const bool stock4014 = nt.FileHeader.TimeDateStamp == 0x6B1B65C1 && g_gameSize == 0x1349D000;
     const bool stock3999 = nt.FileHeader.TimeDateStamp == 0x6B196C20 && g_gameSize == 0x13BA7000;
-    const bool current = stock4014 || stock3999;
+    const bool current = stock4090 || stock4014 || stock3999;
     if (!current && (nt.FileHeader.TimeDateStamp != 0x6B0D18E9 || g_gameSize != 0x142F3000)) return 2;
-    const auto* stockBuild = stock4014 ? "1.0.0.4014" : stock3999 ? "1.0.0.3999" : "1.0.0.3850";
+    const auto* stockBuild = stock4090 ? "1.0.0.4090" : stock4014 ? "1.0.0.4014" : stock3999 ? "1.0.0.3999" : "1.0.0.3850";
     std::printf("Exact CDAL label %s, stock PE %s\n", build.c_str(), stockBuild);
     namespace component = cdal::ids::ClientRemoteCatchActorComponent;
     namespace slots = cdal::ids::pa::ClientRemoteCatchActorComponent;
@@ -208,22 +237,23 @@ int wmain(int argc, wchar_t** argv) {
     // Audited against the instruction bytes and exception rows of each stock image.
     // A zero 4014 field indicates the same verified RVA as 3999.
     struct PublicWitness {
-        uint32_t id, stock3850, stock3999, stock4014 = 0;
+        uint32_t id, stock3850, stock3999, stock4014, stock4090;
     };
     const auto expectedRva = [&](const PublicWitness& site) {
+        if (stock4090) return site.stock4090;
         if (stock4014 && site.stock4014) return site.stock4014;
         return current ? site.stock3999 : site.stock3850;
     };
     constexpr PublicWitness sites[]{
-        {component::Ctor_VptrInit, 0x90E2560, 0x8CD0D70, 0x8CB2A10},
-        {component::Dtor_VptrTeardown, 0x90E37E7, 0x8CD18D7, 0x8CB7757},
-        {component::UpdateSpatialState_BodyLookupCall, 0x6AC339, 0x6C5393},
-        {component::UpdateRequestMode1_BodyLookupCall, 0x6AD2D6, 0x6C6336},
-        {slots::Slot33_DispatcherCall, 0x6A9716, 0x6C2746},
-        {frame::Slot1_DispatcherCall, 0x946A42, 0x95F352},
-        {component::DispatchCatch_Case5Call, 0x6B199B, 0x6CA9FB},
-        {angular::AltAngularCorrection_Call, 0x144502E, 0x146AEBE, 0x146AF8E},
-        {angular::AltAngularCorrection_FlagTest, 0x1444F74, 0x146AE04, 0x146AED4},
+        {component::Ctor_VptrInit, 0x90E2560, 0x8CD0D70, 0x8CB2A10, 0x8CF0A80},
+        {component::Dtor_VptrTeardown, 0x90E37E7, 0x8CD18D7, 0x8CB7757, 0x8CF67D7},
+        {component::UpdateSpatialState_BodyLookupCall, 0x6AC339, 0x6C5393, 0, 0x6C55C3},
+        {component::UpdateRequestMode1_BodyLookupCall, 0x6AD2D6, 0x6C6336, 0, 0x6C6566},
+        {slots::Slot33_DispatcherCall, 0x6A9716, 0x6C2746, 0, 0x6C2976},
+        {frame::Slot1_DispatcherCall, 0x946A42, 0x95F352, 0, 0x95FA42},
+        {component::DispatchCatch_Case5Call, 0x6B199B, 0x6CA9FB, 0, 0x6CAC2B},
+        {angular::AltAngularCorrection_Call, 0x144502E, 0x146AEBE, 0x146AF8E, 0x146D53E},
+        {angular::AltAngularCorrection_FlagTest, 0x1444F74, 0x146AE04, 0x146AED4, 0x146D484},
     };
     for (const auto& site : sites) {
         const auto expected = expectedRva(site);
@@ -235,43 +265,46 @@ int wmain(int argc, wchar_t** argv) {
     std::puts("PASS all nine supplemental public IDs match their audited RVAs");
     namespace physics = cdal::ids::PhysicsQuery;
     constexpr PublicWitness targetingSites[]{
-        {component::UpdateSpatialState_RayDescriptorInit, 0x6AB28B, 0x6C430A},
-        {component::UpdateSpatialState_RayVectorSetup, 0x6AB359, 0x6C43D8},
-        {component::UpdateSpatialState_RayTransferArgSetup, 0x6AB3BB, 0x6C443A},
-        {component::UpdateSpatialState_RayBodyBranch, 0x6AB4F1, 0x6C4571},
-        {component::UpdateSpatialState_RayClassifierReturnTest, 0x6AB5BF, 0x6C463F},
-        {component::UpdateStateWrapper_ResetContextCall, 0x6AAAEB, 0x6C3B0C},
-        {component::UpdateStateWrapper_ParentPathArgSetup, 0x6AAD0E, 0x6C3D5B},
-        {component::UpdateStateWrapper_ModePredicateWithRequest, 0x6AA8D6, 0x6C38E8},
-        {component::UpdateStateWrapper_ModePredicateNoRequest, 0x6AA989, 0x6C399B},
-        {component::DispatchCatch_CastDescriptorInit, 0x6B250C, 0x6CB56C},
-        {component::ResolveBodyBackedWorldTargetOwner_BodyBlock, 0x6CD173, 0x6E6353},
-        {physics::HitRecordArray_Grow_CapacityCheck, 0x8BD6CA1, 0x882E159, 0x8839CF9},
-        {physics::HitRecordArray_Grow_PrevBufferRelease, 0x8BD6D81, 0x882E24C, 0x8839DDF},
-        {component::UpdateSpatialState_QueryFilterStore, 0x6AB2B7, 0x6C4336},
-        {component::UpdateRequestMode1_QueryFilterStore, 0x6ACD7E, 0x6C5DDE},
+        {component::UpdateSpatialState_RayDescriptorInit, 0x6AB28B, 0x6C430A, 0, 0x6C453A},
+        {component::UpdateSpatialState_RayVectorSetup, 0x6AB359, 0x6C43D8, 0, 0x6C4608},
+        {component::UpdateSpatialState_RayTransferArgSetup, 0x6AB3BB, 0x6C443A, 0, 0x6C466A},
+        {component::UpdateSpatialState_RayBodyBranch, 0x6AB4F1, 0x6C4571, 0, 0x6C47A1},
+        {component::UpdateSpatialState_RayClassifierReturnTest, 0x6AB5BF, 0x6C463F, 0, 0x6C486F},
+        {component::UpdateStateWrapper_ResetContextCall, 0x6AAAEB, 0x6C3B0C, 0, 0x6C3D3C},
+        {component::UpdateStateWrapper_ParentPathArgSetup, 0x6AAD0E, 0x6C3D5B, 0, 0x6C3F8B},
+        {component::UpdateStateWrapper_ModePredicateWithRequest, 0x6AA8D6, 0x6C38E8, 0, 0x6C3B18},
+        {component::UpdateStateWrapper_ModePredicateNoRequest, 0x6AA989, 0x6C399B, 0, 0x6C3BCB},
+        {component::DispatchCatch_CastDescriptorInit, 0x6B250C, 0x6CB56C, 0, 0x6CB79C},
+        {component::ResolveBodyBackedWorldTargetOwner_BodyBlock, 0x6CD173, 0x6E6353, 0, 0x6E6583},
+        {physics::HitRecordArray_Grow_CapacityCheck, 0x8BD6CA1, 0x882E159, 0x8839CF9, 0x881F049},
+        {physics::HitRecordArray_Grow_PrevBufferRelease, 0x8BD6D81, 0x882E24C, 0x8839DDF, 0x881F130},
+        {component::UpdateSpatialState_QueryFilterStore, 0x6AB2B7, 0x6C4336, 0, 0x6C4566},
+        {component::UpdateRequestMode1_QueryFilterStore, 0x6ACD7E, 0x6C5DDE, 0, 0x6C600E},
     };
     const auto& core = plan.bindings;
-    const auto rangeOperands = stock4014 ?
+    const auto rangeOperands = stock4090 ?
+        std::array<std::size_t, 6>{0x6C5696, 0x6C6CAD, 0x143AEBD, 0x6C4402, 0x6C569D, 0x143AEC4} : stock4014 ?
         std::array<std::size_t, 6>{0x6C5466, 0x6C6A7D, 0x143890D, 0x6C41D2, 0x6C546D, 0x1438914} : stock3999 ?
         std::array<std::size_t, 6>{0x6C5466, 0x6C6A7D, 0x143883D, 0x6C41D2, 0x6C546D, 0x1438844} :
         std::array<std::size_t, 6>{0x6AC40C, 0x6ADA1D, 0x1413F8D, 0x6AB153, 0x6AC413, 0x1413F94};
     for (std::size_t index = 0; index < rangeOperands.size(); ++index) {
         if (core.scopedRange[index].offset != rangeOperands[index] || core.scopedRange[index].size != 4) return 1;
     }
-    const auto expectedScalars = current ?
+    const auto expectedScalars = stock4090 ?
+        std::array<std::size_t, 3>{0x6FCD6D8, 0x6FCD688, 0x6FCE218} : current ?
         std::array<std::size_t, 3>{0x6FC9658, 0x6FC9608, 0x6FCA198} :
         std::array<std::size_t, 3>{0x7315BF8, 0x7315BA8, 0x7316738};
-    const auto expectedReturns = stock4014 ? std::array<std::size_t, 2>{0x146AEB3, 0x146AF93} :
+    const auto expectedReturns = stock4090 ? std::array<std::size_t, 2>{0x146D463, 0x146D543} :
+                                  stock4014 ? std::array<std::size_t, 2>{0x146AEB3, 0x146AF93} :
                                   stock3999 ? std::array<std::size_t, 2>{0x146ADE3, 0x146AEC3} :
                                               std::array<std::size_t, 2>{0x1444F53, 0x1445033};
-    const auto angularSite = stock4014 ? 0x14691A5U : stock3999 ? 0x14690D5U : 0x1443245U;
-    const auto witnessCount = stock4014 ? 357U : stock3999 ? 354U : 359U;
+    const auto angularSite = stock4090 ? 0x146B755U : stock4014 ? 0x14691A5U : stock3999 ? 0x14690D5U : 0x1443245U;
+    const auto witnessCount = stock4090 ? 361U : stock4014 ? 357U : stock3999 ? 354U : 359U;
     if (std::array{core.range.target, core.limit.target, core.pull.target} != expectedScalars ||
-        core.scopedPull.offset != (current ? 0x6D76DFU : 0x6BE66FU) ||
-        core.activation.offset != (current ? 0x6D3B4CU : 0x6BAAECU) ||
-        core.clock[0].instruction != (current ? 0x6D4715U : 0x6BB6B5U) ||
-        core.clock[1].instruction != (current ? 0x6D658CU : 0x6BD51CU) ||
+        core.scopedPull.offset != (stock4090 ? 0x6D790FU : current ? 0x6D76DFU : 0x6BE66FU) ||
+        core.activation.offset != (stock4090 ? 0x6D3D7CU : current ? 0x6D3B4CU : 0x6BAAECU) ||
+        core.clock[0].instruction != (stock4090 ? 0x6D4945U : current ? 0x6D4715U : 0x6BB6B5U) ||
+        core.clock[1].instruction != (stock4090 ? 0x6D67BCU : current ? 0x6D658CU : 0x6BD51CU) ||
         core.clockMemberShift != 0x10 || plan.angularSite != angularSite ||
         plan.selectedReturns != expectedReturns || plan.witnesses.size() != witnessCount) {
         std::fprintf(stderr, "CDAL core differs from the audited %s native plan (%zu witnesses)\n",
@@ -284,8 +317,8 @@ int wmain(int argc, wchar_t** argv) {
     const auto initialize = [&](axiom::native::Roles& roles) {
         return roles.Initialize(g_gameBase, g_gameSize, nt.OptionalHeader.ImageBase);
     };
-    const auto rayFilter = current ? 0x6C4336U : 0x6AB2B7U;
-    const auto sweepFilter = current ? 0x6C5DDEU : 0x6ACD7EU;
+    const auto rayFilter = stock4090 ? 0x6C4566U : current ? 0x6C4336U : 0x6AB2B7U;
+    const auto sweepFilter = stock4090 ? 0x6C600EU : current ? 0x6C5DDEU : 0x6ACD7EU;
     const auto stockFilter = current ? 0x71U : 0x70U;
     uint32_t rayImmediate = 0, sweepImmediate = 0;
     std::memcpy(&rayImmediate, image + rayFilter + 6, sizeof(rayImmediate));
@@ -315,19 +348,48 @@ int wmain(int argc, wchar_t** argv) {
     if (nativeRefusal) {
         const auto at = [](uint32_t id) { return reinterpret_cast<const uint8_t*>(cdal::address(id)); };
         const auto coreRefused = [] { return ResolveCorePlan().refusal != nullptr; };
-        if (stock4014) {
+        if (stock4090 || stock4014) {
+            const auto expectedRelay = stock4090 ? 0x3912220U : 0x390F990U;
+            const auto terminal = stock4090 ? 0x100D8630U : 0xFB8E0F0U;
             const auto range = cdal::address(component::UpdateSpatialState) - g_gameBase;
             const auto relay = saf_core::DirectCallTarget(g_image, range + 0xBDE);
-            if (relay != 0x390F990U || image[relay] != 0xE9 ||
-                saf_adaptive::DecodeRelative(relay + 1, image + relay + 1) != 0xFB8E0F0U ||
+            if (relay != expectedRelay || image[relay] != 0xE9 ||
+                saf_adaptive::DecodeRelative(relay + 1, image + relay + 1) != terminal ||
                 !RefusesChangedByte(image + relay + 1, PAGE_EXECUTE_WRITECOPY, coreRefused) || coreRefused() ||
-                !RefusesChangedByte(image + 0xFB8E0F0U, PAGE_EXECUTE_WRITECOPY, coreRefused) || coreRefused()) {
-                std::fputs("4014 stock range relay or terminal owner check failed\n", stderr);
+                !RefusesChangedByte(image + terminal, PAGE_EXECUTE_WRITECOPY, coreRefused) || coreRefused()) {
+                std::fputs("Stock range relay or terminal owner check failed\n", stderr);
                 return 1;
             }
-            std::puts("PASS 4014 range lookup rejects changed relay and terminal entry, then accepts restoration");
+            std::puts("PASS range lookup rejects changed relay and terminal entry, then accepts restoration");
         }
-        for (const auto* byte : {at(angular::AltAngularCorrection_Call) + 1,
+        if (stock4090) {
+            const auto relay = saf_core::DirectCallTarget(g_image, 0x6C4D2E);
+            if (relay != 0x3F56E0 || saf_core::DirectCallTarget(g_image, 0x14C0EBD) != relay ||
+                image[relay] != 0xE9 || saf_adaptive::DecodeRelative(relay + 1, image + relay + 1) != 0x881F020 ||
+                at(physics::HitRecordArray_Grow) != image + 0x881F020) return 1;
+            for (const auto rva : {0x6C4D2FU, 0x3F56E1U, 0x881F020U}) {
+                if (!RefusesChangedByte(image + rva, PAGE_EXECUTE_WRITECOPY, coreRefused) || coreRefused())
+                    return 1;
+            }
+            saf_adaptive::Owners rows(g_image);
+            if (!rows.Read()) return 1;
+            for (const auto entry : {0x100D8630U, 0x881F020U}) {
+                const auto* row = rows.Find(entry, 1);
+                if (!row || row->begin != entry ||
+                    !RefusesChangedByte(image + row->unwind, PAGE_WRITECOPY, coreRefused) || coreRefused())
+                    return 1;
+            }
+            std::puts("PASS 4090 range and resize share the grow relay and reject changed entries and unwind data");
+            // Include the embedded range dispatch table, activation, clocks and angular helper.
+            for (const auto rva : {0x6C5925U, 0x6D3D7CU, 0x6D4945U, 0x6D494FU, 0x6D67BCU,
+                                   0x6D67C5U, 0x146B755U, 0x146EB4FU, 0x146D48DU}) {
+                if (!RefusesChangedByte(image + rva, PAGE_EXECUTE_WRITECOPY, coreRefused) || coreRefused())
+                    return 1;
+            }
+            std::puts("PASS 4090 range table, activation, clock and Straight Pull mutations refused");
+        }
+        for (const auto* byte : {at(angular::UpdateLoopCall) + 1, at(angular::AngularApply_Call) + 6,
+                                 at(angular::AltAngularCorrection_Call) + 1,
                                  at(angular::AltAngularCorrection_FlagTest) + 6}) {
             if (!RefusesChangedByte(byte, PAGE_EXECUTE_WRITECOPY, coreRefused) || coreRefused()) {
                 std::fputs("Changed angular call or flag test accepted, or restored bytes refused\n", stderr);
@@ -370,6 +432,17 @@ int wmain(int argc, wchar_t** argv) {
             return !initialize(fresh) && fresh.QueryFilter() == 0 &&
                    !fresh.Address(axiom::native::Role::Primary) && !identity.NativeIdentityCurrent();
         };
+        if (stock4090) {
+            for (const auto rva : {0x6C4D2FU, 0x14C0EBEU, 0x3F56E1U, 0x881F020U, 0x881F045U,
+                                   0x881F063U, 0x881F065U, 0x881F0CAU, 0x881F140U, 0x881F14EU, 0x881F155U}) {
+                if (!RefusesChangedByte(image + rva, PAGE_EXECUTE_WRITECOPY, profileRefused) ||
+                    !identity.NativeIdentityCurrent()) {
+                    std::fprintf(stderr, "Grow path mutation or restoration failed at 0x%X\n", rva);
+                    return 1;
+                }
+            }
+            std::puts("PASS 4090 grow calls, relay, entry, TLS, capacity branch and allocator edges fail closed");
+        }
         for (const auto& site : targetingSites) {
             const auto expected = expectedRva(site);
             // Switch the parent path's component source register while leaving its LEA and call intact.
@@ -413,17 +486,30 @@ int wmain(int argc, wchar_t** argv) {
         if (!owners.Read()) return 1;
         size_t constructorCount = 0;
         for (const auto& witness : plan.witnesses) {
-            constexpr uint8_t writer[]{0xC5, 0xFA, 0x11, 0x05};
-            if (witness.bytes.size() != 55 || std::memcmp(witness.bytes.data() + 47, writer, sizeof(writer))) continue;
-            const auto field = witness.rva + 51;
+            const auto writer = ConstructorWriter(witness);
+            if (!writer) continue;
+            const auto field = writer + 4;
             const auto target = saf_adaptive::DecodeRelative(field, image + field);
             if (std::ranges::find(ranges, target) == ranges.end()) continue;
             ++constructorCount;
             const auto* owner = owners.Find(witness.rva, witness.bytes.size());
             if (!owner) return 1;
-            const auto constant = saf_adaptive::DecodeRelative(witness.rva + 43, image + witness.rva + 43);
-            for (const auto offset : {8U, 15U, 25U, 32U, 51U}) {
-                if (!RefusesChangedByte(image + witness.rva + offset, PAGE_EXECUTE_WRITECOPY, constructorRefused) ||
+            const bool split = stock4090 && target == core.limit.target;
+            if (witness.bytes.size() != (split ? 62U : 55U)) return 1;
+            if (split) {
+                const auto operand = saf_adaptive::DecodeRelative(writer - 39, image + writer - 39);
+                if (writer != 0x801E10E || operand != 0x11564152 ||
+                    !saf_adaptive::ObservedBytes(plan, operand, sizeof(uint32_t))) return 1;
+                for (const auto rva : {writer - 42, writer - 40, writer - 39, operand}) {
+                    if (!RefusesChangedByte(image + rva, PAGE_EXECUTE_WRITECOPY, constructorRefused) ||
+                        ResolveCorePlan().refusal) return 1;
+                }
+                std::puts("PASS 4090 split limit key rejects changed opcode, addressing and source bytes");
+            }
+            const auto constant = saf_adaptive::DecodeRelative(writer - 4, image + writer - 4);
+            for (const auto rva : {witness.rva + 8, writer - 32, writer - 27, writer - 22, writer - 19,
+                                   writer - 15, writer + 4}) {
+                if (!RefusesChangedByte(image + rva, PAGE_EXECUTE_WRITECOPY, constructorRefused) ||
                     ResolveCorePlan().refusal) return 1;
             }
             for (const auto rva : {constant, static_cast<size_t>(owner->unwind)}) {
@@ -460,17 +546,20 @@ int wmain(int argc, wchar_t** argv) {
     }
     if (!savePatch(core.scopedPull.offset, core.scopedPull.size) ||
         !savePatch(core.activation.offset, core.activation.size)) return 1;
-    for (const auto id : {component::CatchRange0_Load,
-                          cdal::ids::RemoteCatchFunctions::ClampA_DistanceLimit,
-                          cdal::ids::RemoteCatchFunctions::ClampB_DistanceLimit,
-                          cdal::ids::RemoteCatchFunctions::BuildCatchQuery_RangeLoad}) {
+    constexpr uint32_t catchInputs[]{
+        component::CatchRange0_Load, cdal::ids::RemoteCatchFunctions::ClampA_DistanceLimit,
+        cdal::ids::RemoteCatchFunctions::ClampB_DistanceLimit, cdal::ids::RemoteCatchFunctions::BuildCatchQuery_RangeLoad,
+    };
+    for (const auto id : catchInputs) {
         const auto address = saf_cdal::ExactAddress(id);
         if (address < g_gameBase || !savePatch(address - g_gameBase, 8)) return 1;
     }
 
     // Model the three constructor-initialized values in this isolated copy.
-    for (const auto& scalar : std::array{std::pair{plan.bindings.range.target, 256.f},
-             std::pair{plan.bindings.limit.target, 20.f}, std::pair{plan.bindings.pull.target, 40.f}}) {
+    const std::array scalars{std::pair{core.range.target, 256.f}, std::pair{core.limit.target, 20.f},
+                             std::pair{core.pull.target, 40.f}};
+    const auto pullOperand = core.scopedPull.offset;
+    for (const auto& scalar : scalars) {
         const auto at = const_cast<std::uint8_t*>(image) + scalar.first;
         MEMORY_BASIC_INFORMATION section{};
         if (!VirtualQuery(at, &section, sizeof(section)) || section.Type != MEM_IMAGE ||
@@ -489,6 +578,32 @@ int wmain(int argc, wchar_t** argv) {
     }
     std::printf("PASS production core, crosshair targeting, obstacle correction and tether groups on mapped %s\n", stockBuild);
 
+    const auto redirectsTo = [](uintptr_t field, const float* expected) {
+        int32_t displacement = 0;
+        std::memcpy(&displacement, reinterpret_cast<const void*>(field), sizeof(displacement));
+        return field + sizeof(displacement) + displacement == reinterpret_cast<uintptr_t>(expected);
+    };
+    const auto routingCurrent = [&] {
+        if (!g_configuredRange || *g_configuredRange != 50000.f || !g_configuredPull ||
+            !redirectsTo(g_gameBase + pullOperand, g_configuredPull)) return false;
+        for (const auto field : rangeOperands)
+            if (!redirectsTo(g_gameBase + field, g_configuredRange)) return false;
+        for (const auto id : catchInputs) {
+            const auto site = saf_cdal::ExactAddress(id);
+            if (!site || !redirectsTo(site + 4, g_configuredRange)) return false;
+        }
+        for (const auto& [rva, value] : scalars)
+            if (std::memcmp(image + rva, &value, sizeof(value))) return false;
+        return true;
+    };
+    if (!routingCurrent()) return 1;
+    std::puts("PASS six range, four targeting and one pull operands use private values with stock scalars intact");
+
+    if (!CheckAngularPolicy(expectedReturns[0], true) || !CheckAngularPolicy(expectedReturns[1], false) ||
+        !CheckAngularPolicy(cdal::address(cdal::ids::Unclassified::CallsAcquireFromSuperAxiomForce24_Read)
+                            - g_gameBase + 23, false)) return 1;
+    std::puts("PASS Straight Pull suppresses only the ordinary caller in synthetic CDAL contexts");
+
     const cmm_ini::detail::Edit edit{"AxiomForce", "StraightPull", "0"};
     if (cmm_ini::detail::SaveIni(std::filesystem::path(g_iniPath).wstring(), std::array{edit}) !=
         cmm_ini::detail::SaveResult::Saved) return 1;
@@ -496,7 +611,8 @@ int wmain(int argc, wchar_t** argv) {
     ServiceUnifiedTargeting();
     CmmSettingsCache cache;
     std::array<cmm_ini::Value, std::size(kCmmFields)> settings;
-    if (g_straightPolicy.load() || !g_instantPolicy.load() || g_recovery.pending ||
+    if (!routingCurrent() || g_straightPolicy.load() || !CheckAngularPolicy(expectedReturns[0], false) ||
+        !g_instantPolicy.load() || g_recovery.pending ||
         !ReadCmmSettings(&cache, settings.data(), settings.size()) ||
         settings[2].value != 0 || settings[3].value != 1000 || settings[4].value != 1000) return 1;
     cmm_ini::detail::Snapshot legacy_after, adjacent_after;

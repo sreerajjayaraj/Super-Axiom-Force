@@ -1198,6 +1198,18 @@ inline constexpr auto kRangeFields4014 = [] {
     return fields;
 }();
 
+// 4090 keeps the dispatch table in the body hash. Prove both relays
+// through their terminal owners, including the shared hit-array grow path.
+inline constexpr auto kRangeFields4090 = [] {
+    auto fields = kRangeFields4014;
+    static_assert(kRangeFields4014[72].offset == 0xBDF && kRangeFields4014[72].kind == Ref::LeafJump);
+    static_assert(kRangeFields4014[81].offset == 0xD6F && kRangeFields4014[81].kind == Ref::Leaf);
+    fields[72].targetSize = 0xD4;
+    fields[81] = {0xD6F, 0, Ref::LeafJump, 8, 0, 0x6C894808245C8948ULL, 0xFFFFFFFFFFFFFFFFULL,
+                  0x15A, 24, 0x536293BECD134C5AULL};
+    return fields;
+}();
+
 inline constexpr Profile kRange[] = {
     {0x3E9, 0x1950, 0x2405907729790F40ULL, 64, 0x701A91FF92859642ULL, kRangeFields0, 143},
     {0x3E9, 0x1950, 0x4BB28DC58A91FFFCULL, 64, 0x701A91FF92859642ULL, kRangeFields1, 143},
@@ -1207,6 +1219,7 @@ inline constexpr Profile kRange[] = {
     {0x40F, 0x199C, 0x80F5B3C688CB5C6EULL, 64, 0x701A91FF92859642ULL, kRangeFields6, 151},
     {0x43E, 0x19A8, 0xF40C13036EDD3C99ULL, 64, 0x701A91FF92859642ULL, kRangeFields7, 150},
     {0x43E, 0x19A8, 0x7B856C36CCB1C659ULL, 64, 0x701A91FF92859642ULL, kRangeFields4014.data(), kRangeFields4014.size()},
+    {0x43E, 0x19A8, 0xE23D645FF7BD0356ULL, 64, 0x701A91FF92859642ULL, kRangeFields4090.data(), kRangeFields4090.size()},
 };
 inline constexpr Profile kRangeStatusSlot[] = {
     {0x0, 0x8E, 0x16BC64060DE74ADEULL, 16, 0xE1E848C581A52C28ULL, nullptr, 0},

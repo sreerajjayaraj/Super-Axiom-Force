@@ -30,11 +30,13 @@ class Roles {
         std::span<const OwnerWitness> owners;
         std::span<const SiteWitness> sites;
         bool requireComponentRtti;
+        bool sharedGrowRelay=false;
     };
     static constexpr Profile kProfiles[]{
         {{}, {}, true}, // Base witnesses with the component complete-object locator.
         {kCurrentOwnerWitnesses, kCurrentSiteWitnesses, false}, // RTTI-stripped layout.
         {k4014OwnerWitnesses, kCurrentSiteWitnesses, false},
+        {k4090OwnerWitnesses, kCurrentSiteWitnesses, false, true},
     };
 
     uintptr_t base_=0;
@@ -46,6 +48,7 @@ class Roles {
     Role failedRole_=Role::None;
     bool ready_=false;
     bool requireComponentRtti_=false;
+    bool sharedGrowRelay_=false;
     uintptr_t pointerBase_=0;
     uint32_t queryFilter_=0;
     CatchLayout layout_{};
@@ -391,12 +394,38 @@ class Roles {
                VerifyCall(Role::DispatchCase5Call,dispatcher,caseArgs,caseResult)==range.begin;
     }
 
+    bool VerifySharedGrowRelay() {
+        if (!sharedGrowRelay_) return true;
+        failedRole_=Role::HitArrayGrow;
+        // The inline array and ResizeInner reach the same grow function.
+        // Its capacity branch selects the second of two allocator calls.
+        constexpr uint8_t entry[]{
+            0x48,0x89,0x5C,0x24,0x08,0x48,0x89,0x6C,0x24,0x10,0x48,0x89,0x74,0x24,0x18,
+            0x48,0x89,0x7C,0x24,0x20,0x41,0x56,0x48,0x83,0xEC,0x20,0x8B,0x41,0x0C,
+            0x44,0x89,0xC6,0x44,0x89,0xCD,0x41,0xBE,0x0E,0x02,0x00,0x00,
+        };
+        constexpr uint8_t branch[]{0x75,0x65};
+        const auto primary=Resolve(Role::Primary);
+        const auto thunk=Resolve(Role::HitArrayGrowThunk);
+        const auto grow=Resolve(Role::HitArrayGrow);
+        const auto allocator=Resolve(Role::AllocatorTls);
+        RuntimeRow row{};
+        return SameOwnerSpan(primary,primary+0xD6E,5) &&
+               FollowRel32(primary+0xD6E,0xE8)==thunk &&
+               FollowRel32(Resolve(Role::RayGrowInlineArgument)+18,0xE8)==thunk &&
+               FollowRel32(thunk,0xE9)==grow &&
+               OwnerOf(grow,row) && row.begin==grow && row.end-grow==0x15A &&
+               OwnerContains(row,grow,0x15A) && CodeMatches(grow,entry) &&
+               CodeMatches(grow+0x42,branch) &&
+               FollowRel32(grow+0x44,0xE8)==allocator && FollowRel32(grow+0xA9,0xE8)==allocator;
+    }
+
     bool VerifyLinkedRoles() {
         failedRole_=Role::HitArrayGrowThunk;
         const auto thunk=FollowRel32(Resolve(Role::RayGrowInlineArgument)+18,0xE8);
         if (!Bind(Role::HitArrayGrowThunk,thunk) || FollowRel32(thunk,0xE9)!=Resolve(Role::HitArrayGrow))
             return false;
-        if (!VerifyNativeCalls()) return false;
+        if (!VerifySharedGrowRelay() || !VerifyNativeCalls()) return false;
         failedRole_=Role::CatchComponentVTable;
         return VerifyComponentVTable();
     }
@@ -509,6 +538,7 @@ public:
             // A failed profile must not leave its relative roles or witnesses in the next trial.
             Roles candidate=*this;
             candidate.requireComponentRtti_=profile.requireComponentRtti;
+            candidate.sharedGrowRelay_=profile.sharedGrowRelay;
             if (!candidate.VerifyOwners(profile)) {
                 if (!ownerMatched) failedRole_=candidate.failedRole_;
                 continue;
@@ -537,7 +567,7 @@ public:
     uint32_t QueryFilter() const { return ready_ ? queryFilter_ : 0; }
     const CatchLayout& Layout() const { return layout_; }
     bool NativeIdentityCurrent() {
-        return ready_ && VerifyNativeCalls() && VerifyComponentVTable() && VerifyPublishedSites() &&
+        return ready_ && VerifySharedGrowRelay() && VerifyNativeCalls() && VerifyComponentVTable() && VerifyPublishedSites() &&
                MembersCurrent() && ReadQueryFilter()==queryFilter_;
     }
 

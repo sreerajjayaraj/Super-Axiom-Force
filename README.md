@@ -2,7 +2,7 @@
 
 ## CDAL edition
 
-[r48 source, build steps and verification](cdal/). Steam 1.0.0.4090 fails the core and targeting checks.
+[r49 source and verification](cdal/) for Steam 2.07.03. The targeting, scalar and Straight Pull checks passed offline. Gameplay verification is pending.
 
 ## Standalone r37 source
 

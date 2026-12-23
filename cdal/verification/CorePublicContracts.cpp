@@ -33,11 +33,22 @@ struct ScalarFixture {
         const auto object = variables[i];
         Write(store - 39, keys[i]);
         Rip(store - 32, object);
+        Rip(store - 27, 0x100);
         Rip(store - 19, 0x610);
         Rip(store - 12, object);
         Rip(store - 4, 0x630 + i * 4);
         Rip(store + 4, object + 0x38);
         stores[i] = store;
+    }
+
+    void SetSplitLimit() {
+        const auto store = stores[1];
+        constexpr uint8_t prefix[]{
+            0x88,0x5C,0x24,0x20,0x31,0xD2,0x41,0xB8,0x03,0x72,0x10,0xC4,0x44,0x2B,0x05,
+        };
+        std::copy(std::begin(prefix), std::end(prefix), bytes.begin() + store - 54);
+        Rip(store - 39, 0x402);
+        Write(0x402, uint32_t{0x5641D69B});
     }
 
     ScalarFixture() {
@@ -90,6 +101,26 @@ int main() {
     scalar.SetConstructor(0, store);
     scalar.Write(0x630, uint32_t{0x42200000});
     expect(!scalar.Prove(scalar.stores), "an otherwise correct constructor refuses the wrong stock seed");
+
+    ScalarFixture split;
+    split.SetSplitLimit();
+    const auto limit = split.stores[1];
+    expect(split.Prove(split.stores), "the 4090 limit constructor computes its named key from both operands");
+    for (const auto offset : {54U, 50U, 48U, 46U, 42U, 41U, 40U, 39U, 28U, 27U, 23U, 19U}) {
+        split.bytes[limit - offset] ^= 1;
+        expect(!split.Prove(split.stores), "a changed split-key argument, object call or vtable refuses");
+        split.bytes[limit - offset] ^= 1;
+    }
+    split.bytes[0x402] ^= 1;
+    expect(!split.Prove(split.stores), "a changed subtraction source refuses");
+    split.bytes[limit - 46] ^= 1;
+    expect(!split.Prove(split.stores), "compensating changes to the two key inputs refuse");
+    split.SetSplitLimit();
+    split.Rip(limit - 39, 0x620);
+    split.Write(0x620, uint32_t{0x5641D69B});
+    expect(!split.Prove(split.stores), "an identical constant outside the verified image code refuses");
+    split.Rip(limit - 39, 0x6FE);
+    expect(!split.Prove(split.stores), "a truncated subtraction operand refuses");
 
     std::array<uint8_t, 40> bytes{
         0xC4,0xC1,0x72,0x58,0x84,0x0E,0x30,0x0B,0,0,
