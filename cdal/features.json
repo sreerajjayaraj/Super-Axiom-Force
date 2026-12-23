@@ -1,0 +1,171 @@
+{
+  "name": "Super Axiom Force (Updated)",
+  "features": [
+    {
+      "name": "Scoped acquisition range",
+      "core": true,
+      "ids": [
+        "ClientRemoteCatchActorComponent::UpdateSpatialState",
+        "ClientRemoteCatchActorComponent::UpdateSpatialState_ThresholdCompare",
+        "ClientRemoteCatchActorComponent::UpdateSpatialState_ConstantSelect",
+        "RemoteCatchFunctions::EvaluatePositionAndState_StateConstant",
+        "ReadLockScope::Acquire",
+        "pa::ClientRemoteCatchActorComponent::Slot33",
+        "ClientRemoteCatchActorComponent::CandidateDistance_Compare",
+        "pa::GlobalVariableFloat::Instance_8A220E76",
+        "pa::GlobalVariableFloat::Instance_6DCE9B68",
+        "pa::GlobalVariableFloat::Instance_8A220E76_CtorValueStore",
+        "pa::GlobalVariableFloat::Instance_6DCE9B68_CtorValueStore"
+      ]
+    },
+    {
+      "name": "Scoped pull speed",
+      "ids": [
+        "ClientRemoteCatchActorComponent::EnterIndexedState5",
+        "ClientRemoteCatchActorComponent::EnterIndexedState5_ThresholdCompare",
+        "pa::GlobalVariableFloat::Instance_2B0F7180",
+        "pa::GlobalVariableFloat::Instance_2B0F7180_CtorValueStore"
+      ]
+    },
+    {
+      "name": "Straight Pull",
+      "ids": [
+        "Unclassified::Site4881",
+        "AerialManeuver::UpdateLoopCall",
+        "Unclassified::CallsAcquireFromSuperAxiomForce24_Read",
+        "AerialManeuver::AngularApply_Call",
+        "ClientRemoteCatchActorComponent::NativePathFlag",
+        "AerialManeuver::AltAngularCorrection_Call",
+        "AerialManeuver::AltAngularCorrection_FlagTest"
+      ]
+    },
+    {
+      "name": "Instant Axiom",
+      "ids": [
+        "ClientRemoteCatchActorComponent::UpdateTimedStates",
+        "ClientRemoteCatchActorComponent::UpdateTimedStates_StateCall",
+        "ClientRemoteCatchActorComponent::UpdateTimedStates_Branch",
+        "IndexedFadeState::AdvanceExternalFade",
+        "IndexedFadeState::AdvanceExternalFade_FadeAdd",
+        "IndexedFadeState::AdvanceExternalFade_RatioClamp",
+        "IndexedFadeState::AdvanceFade_FadeAdd",
+        "IndexedFadeState::AdvanceFade_FadeRead",
+        "pa::ClientRemoteCatchActorComponent::Slot43",
+        "IndexedFadeState::AdvanceExternalFade_ReelClockStore",
+        "IndexedFadeState::AdvanceFade_PropellClockStore",
+        "IndexedFadeState::AdvanceExternalFade_SurfaceCommitCall",
+        "ClientRemoteCatchActorComponent::SurfaceCommit",
+        "ClientRemoteCatchActorComponent::IndexedFadeClock"
+      ]
+    },
+    {
+      "name": "Crosshair targeting and catch range",
+      "ids": [
+        "pa::ClientRemoteCatchActorComponent::Slot33",
+        "pa::ClientRemoteCatchActorComponent::Slot33_Call",
+        "pa::ClientRemoteCatchActorComponent::Slot33_Call2",
+        "pa::ClientRemoteCatchActorComponent::Slot33_Call3",
+        "ClientRemoteCatchActorComponent::UpdateStateWrapper_ResetBranch",
+        "ClientRemoteCatchActorComponent::UpdateStateWrapper_ResetCall",
+        "ClientRemoteCatchActorComponent::UpdateStateWrapper_SpatialStateCall",
+        "ClientRemoteCatchActorComponent::UpdateSpatialState",
+        "ClientRemoteCatchActorComponent::UpdateRequestMode1_ShapeQueryCall",
+        "ClientRemoteCatchActorComponent::UpdateSecondHelper_ScopeResultCheck",
+        "ClientRemoteCatchActorComponent::UpdateSecondHelper_Id5122Call",
+        "ClientRemoteCatchActorComponent::UpdateTimedStates",
+        "IndexedFadeState::AdvanceExternalFade",
+        "IndexedFadeState::ExternalFadeFollowup_StateTransformCall",
+        "pa::ClientFrameEventRemoteCatch::Slot1",
+        "ClientFrameEventRemoteCatch::Slot1_ApplyCall",
+        "pa::ClientActorManager::UpdateActorPhase",
+        "pa::ClientRemoteCatchActorComponent::Slot43",
+        "Unclassified::KeepTwoHandedWeaponSelectedFunctionA",
+        "WorldSystem::sInstance",
+        "PhysicsQuery::CollectHitsByMode",
+        "PhysicsQuery::CollectHitsByMode_RunQueryCall",
+        "PhysicsQuery::CollectHitsByMode_HitRecordCall",
+        "PhysicsQuery::RunQueryFromDescriptor",
+        "PhysicsQuery::HitToRecord",
+        "PhysicsQuery::ShapeBufferQuery",
+        "PhysicsQuery::HitRecordArray_Resize",
+        "PhysicsQuery::HitRecordArray_ResizeInner",
+        "FilteredRecordCollector::Construct",
+        "FilteredRecordCollector::Construct_SelectorInit",
+        "FilteredRecordCollector::AddRecord",
+        "Memory::GetAllocatorInstance",
+        "Memory::Free",
+        "Memory::FreeClientHeap",
+        "pa::ClientRemoteCatchActorComponent::Slot40",
+        "ReadLockScope::Acquire",
+        "IndexedFadeState::AdvanceExternalFade_SurfaceCommitCall",
+        "ClientRemoteCatchActorComponent::SurfaceCommit",
+        "ClientRemoteCatchActorComponent::CommitAnchor",
+        "ClientRemoteCatchActorComponent::ResetCatchState",
+        "ClientRemoteCatchActorComponent::ResolveBodyBackedWorldTargetOwner",
+        "PhysicsQuery::HitRecordArray_Grow",
+        "pa::ClientRemoteCatchActorComponent::vftable",
+        "ClientRemoteCatchActorComponent::CatchRange0_Load",
+        "RemoteCatchFunctions::ClampA_DistanceLimit",
+        "RemoteCatchFunctions::ClampB_DistanceLimit",
+        "RemoteCatchFunctions::BuildCatchQuery_RangeLoad",
+        "ClientRemoteCatchActorComponent::Ctor_VptrInit",
+        "ClientRemoteCatchActorComponent::Dtor_VptrTeardown",
+        "ClientRemoteCatchActorComponent::UpdateSpatialState_BodyLookupCall",
+        "ClientRemoteCatchActorComponent::UpdateRequestMode1_BodyLookupCall",
+        "pa::ClientRemoteCatchActorComponent::Slot33_DispatcherCall",
+        "pa::ClientFrameEventRemoteCatch::Slot1_DispatcherCall",
+        "ClientRemoteCatchActorComponent::DispatchCatch_Case5Call",
+        "ClientRemoteCatchActorComponent::UpdateSpatialState_RayDescriptorInit",
+        "ClientRemoteCatchActorComponent::UpdateSpatialState_RayVectorSetup",
+        "ClientRemoteCatchActorComponent::UpdateSpatialState_RayTransferArgSetup",
+        "ClientRemoteCatchActorComponent::UpdateSpatialState_RayBodyBranch",
+        "ClientRemoteCatchActorComponent::UpdateSpatialState_RayClassifierReturnTest",
+        "ClientRemoteCatchActorComponent::UpdateStateWrapper_ResetContextCall",
+        "ClientRemoteCatchActorComponent::UpdateStateWrapper_ParentPathArgSetup",
+        "ClientRemoteCatchActorComponent::UpdateStateWrapper_ModePredicateWithRequest",
+        "ClientRemoteCatchActorComponent::UpdateStateWrapper_ModePredicateNoRequest",
+        "ClientRemoteCatchActorComponent::DispatchCatch_CastDescriptorInit",
+        "ClientRemoteCatchActorComponent::ResolveBodyBackedWorldTargetOwner_BodyBlock",
+        "PhysicsQuery::HitRecordArray_Grow_CapacityCheck",
+        "PhysicsQuery::HitRecordArray_Grow_PrevBufferRelease",
+        "ClientRemoteCatchActorComponent::UpdateSpatialState_QueryFilterStore",
+        "ClientRemoteCatchActorComponent::UpdateRequestMode1_QueryFilterStore",
+        "ClientRemoteCatchActorComponent::IndexedCatchPhase",
+        "ClientRemoteCatchActorComponent::IndexedCatchStateStride",
+        "ClientRemoteCatchActorComponent::AttachmentStride",
+        "ClientRemoteCatchActorComponent::AttachmentKind",
+        "ClientRemoteCatchActorComponent::AttachmentDistance",
+        "ClientRemoteCatchActorComponent::WaypointCount",
+        "ClientRoot::ControlContext",
+        "ClientControlContext::ControlToken",
+        "Actor::ControlToken",
+        "Actor::LocalControlFlag",
+        "Memory::TlsSharedHeapFlag"
+      ]
+    },
+    {
+      "name": "Straight Pull obstacle correction",
+      "ids": [
+        "AerialManeuver::StateFill",
+        "AerialManeuver::FillBasis_Call",
+        "AerialManeuver::Update_ExtraStepFlagTest",
+        "AerialManeuver::StateFill_ModeBranch",
+        "ClientCharacterControlActorComponent::ConditionExtend505",
+        "ClientCharacterControlActorComponent::ConditionExtend505_DistanceModeBranch",
+        "ClientRemoteCatchActorComponent::UpdateIndexedSlot",
+        "ClientRemoteCatchActorComponent::UpdateIndexedSlot_FlagBranch",
+        "AerialManeuver::ComputeWaypointQuaternion",
+        "ClientRemoteCatchActorComponent::NativePathFlag"
+      ]
+    },
+    {
+      "name": "Stalled tether release",
+      "ids": [
+        "AerialManeuver::PreStepCall",
+        "pa::ClientRemoteCatchActorComponent::Slot40",
+        "pa::ClientRemoteCatchActorComponent::Slot43",
+        "AerialManeuver::RadialTetherStep"
+      ]
+    }
+  ]
+}
